@@ -8,6 +8,7 @@ import { agentIconName, renderIcon } from "../icons";
 import { pick, getLocale } from "../i18n";
 import { parseSqliteDate } from "../lib/datetime";
 import { captureScrollStick, applyScrollStick, stickToBottom } from "../lib/scrollStick";
+import { isSelectingInside } from "../lib/selectionGuard";
 import { mdInlineToHtml } from "../lib/mdInline";
 import { showAlert } from "./dialogs";
 
@@ -38,6 +39,8 @@ const SOURCE_BORDER: Record<string, string> = {
 
 export function renderThreadView(root: HTMLElement): void {
   let lastRenderedThreadId: string | null = null;
+  // 드래그 선택 때문에 건너뛴 재렌더를 곧 다시 시도하는 타이머(선택이 풀리는 즉시 그리기 위함).
+  let pendingRepaintTimer: ReturnType<typeof setTimeout> | null = null;
 
   const update = () => {
     const { selectedThreadId, threads, threadMessages, agents } = store.getState();
@@ -113,6 +116,20 @@ export function renderThreadView(root: HTMLElement): void {
     }
     const body = root.querySelector<HTMLElement>("#thread-msgs");
     if (!body) return;
+
+    // ★드래그로 선택 중이면 이 사이클의 재렌더를 건너뛴다★ — Chat 과 같은 결함·같은 처방.
+    //   여기도 innerHTML 전면 재작성이라, 선택이 걸린 노드가 파괴되면 선택이 풀리고(말풍선이
+    //   인라인 마크다운으로 자식 노드 여럿이 된 뒤로는) 앞부분까지 선택되기도 한다.
+    //   ★스레드가 바뀐 경우는 예외★ — 다른 대화 내용을 그대로 두는 게 더 나쁘다(위 shell 재렌더 경로).
+    //   ThreadView 는 store 구독으로만 그려서 다음 업데이트가 안 올 수도 있다 → 짧은 재확인 타이머로
+    //   선택이 풀리는 즉시 그린다(Chat 은 1.5초 폴링이 그 역할을 한다).
+    if (isSelectingInside(body)) {
+      if (!pendingRepaintTimer) {
+        pendingRepaintTimer = setTimeout(() => { pendingRepaintTimer = null; update(); }, 400);
+      }
+      return;
+    }
+    if (pendingRepaintTimer) { clearTimeout(pendingRepaintTimer); pendingRepaintTimer = null; }
 
     // 위로 스크롤해 읽는 중이면 폴링 재렌더가 위치를 뺏지 않는다 — 바닥 근처일 때만 stick.
     // (무조건 scrollTop=scrollHeight 로 끌어내리던 문제 수정, GD 2026-08-01. scrollStick 참조.)

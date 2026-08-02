@@ -8,6 +8,7 @@ import { renderAgentIcon } from "../agentColors";
 import { pick } from "../i18n";
 import { captureScrollStick, applyScrollStick, stickToBottom } from "../lib/scrollStick";
 import { mdInlineToHtml } from "../lib/mdInline";
+import { isSelectingInside } from "../lib/selectionGuard";
 
 function api(path: string): string { return `${apiBase()}/api${path}`; }
 function escape(s: unknown): string {
@@ -97,6 +98,15 @@ export function renderChat(root: HTMLElement): void {
   function paintMessages(forceStick = false): void {
     const wrap = root.querySelector<HTMLElement>("#chat-msgs");
     if (!wrap) return;
+    // ★드래그로 선택 중이면 이 사이클의 재렌더를 건너뛴다★ (팀장 리포트 2026-08-02)
+    //   innerHTML 전면 재작성은 선택이 걸려 있던 노드를 파괴한다 → 1.5초 폴링마다 선택이 풀렸고,
+    //   말풍선이 인라인 마크다운으로 자식 노드 여러 개가 된 뒤로는 anchor 가 컨테이너 시작점으로
+    //   떨어져 ★선택하지 않은 앞부분까지 선택★ 되기도 했다.
+    //   forceStick(내가 보낸 직후)은 예외 — 내 말풍선은 즉시 보여야 한다.
+    //   건너뛴 사이클은 ★다음 폴링 틱(≤1.5초)이 알아서 다시 그린다★ — fetchMsgs 가 매 틱
+    //   paintMessages 를 부르므로 별도 보류 플래그가 필요 없다(선택이 풀리면 바로 반영).
+    //   같은 계열 선례: scrollStick(재렌더가 스크롤 위치를 깨던 문제).
+    if (!forceStick && isSelectingInside(wrap)) return;
     if (!msgs.length) {
       wrap.innerHTML = `<div class="h-full flex items-center justify-center text-slate-500 text-sm">${pick("아직 대화가 없습니다. 첫 메시지를 보내보세요.", "No messages yet. Send the first one.")}</div>`;
       return;
